@@ -137,6 +137,7 @@ describe("tool catalogue", () => {
       "dreamhost_restart_server",
       "dreamhost_power_cycle_server",
       "dreamhost_post_announcement",
+      "dreamhost_invite_announcement_list_subscriber",
       "dreamhost_remove_announcement_list_subscriber"
     ]) {
       assert.ok(destructive.includes(name), `${name} should be destructive`);
@@ -199,6 +200,13 @@ describe("website logs", () => {
     assert.equal(severity, "error,critical");
     assert.equal(Date.parse(to) - Date.parse(from), 24 * 60 * 60 * 1000);
     assert.ok(Math.abs(Date.now() - Date.parse(to)) < 60_000);
+  });
+
+  test("a start time alone runs up to now", async () => {
+    const from = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    await call("dreamhost_get_website_error_logs", { domain: "example.com", from });
+    assert.equal(mock.requests[0].query.from, from);
+    assert.ok(Math.abs(Date.now() - Date.parse(mock.requests[0].query.to)) < 60_000);
   });
 
   test("an explicit range is sent as given", async () => {
@@ -308,6 +316,100 @@ describe("DNS", () => {
   test("a domain cannot smuggle extra path segments", async () => {
     await call("dreamhost_list_dns_records", { domain: "example.com/../../v1/servers" });
     assert.equal(mock.requests[0].path, "/v1/dns/example.com%2F..%2F..%2Fv1%2Fservers");
+  });
+});
+
+describe("accepted writes", () => {
+  const scheduled = { taskId: "77", status: "scheduled", createdAt: "2026-11-20T10:15:00.000Z", completedAt: null };
+
+  test("a failed status check does not read as a failed restart", async () => {
+    mock.respond(request => {
+      if (request.method === "POST") return { status: 202, body: scheduled };
+      return { status: 500, body: { code: "internal_error", message: "Boom.", correlationId: "c" } };
+    });
+    const result = await call("dreamhost_restart_server", { name: "vps12345", wait_seconds: 5 });
+    assert.ok(!result.isError, textOf(result));
+    assert.match(textOf(result), /accepted the request as task 77/);
+    assert.match(textOf(result), /do NOT send it again/);
+    assert.equal(mock.requests.filter(request => request.method === "POST").length, 1);
+  });
+
+  test("a status DreamHost adds later is treated as still running, not as failure", async () => {
+    mock.respond(request => (request.method === "POST" ? { status: 202, body: { ...scheduled, status: "running" } } : undefined));
+    const result = await call("dreamhost_reload_server_http", { name: "vps12345", wait_seconds: 0 });
+    assert.match(textOf(result), /still in progress \(status "running"\)/);
+    assert.doesNotMatch(textOf(result), /NOT applied/);
+  });
+
+  test("a failed scan status check keeps the batch ID and warns against starting another", async () => {
+    mock.respond(request => {
+      if (request.method === "POST") return { status: 202, body: { batchId: "550e8400-e29b-41d4-a716-446655440000", status: "pending", triggeredAt: "2026-11-20T10:15:00.000Z" } };
+      return { status: 404, body: { code: "not_found", message: "Unknown batch.", correlationId: "c" } };
+    });
+    const result = await call("dreamhost_start_website_performance_scan", { domain: "example.com", wait_seconds: 5 });
+    assert.ok(!result.isError, textOf(result));
+    assert.match(textOf(result), /550e8400-e29b-41d4-a716-446655440000/);
+    assert.match(textOf(result), /do NOT start another/);
+  });
+
+  test("a retry that finds the first attempt still in progress asks again with the same key", async () => {
+    let posts = 0;
+    mock.respond(request => {
+      if (request.method !== "POST") return { status: 200, body: { ...scheduled, status: "success", completedAt: "2026-11-20T10:15:02.000Z" } };
+      posts++;
+      return posts === 1
+        ? { status: 409, body: { code: "idempotency_key_in_progress", message: "Still processing.", correlationId: "c" } }
+        : { status: 202, body: scheduled };
+    });
+    const result = await call("dreamhost_create_dns_records", { domain: "example.com", records: [{ type: "TXT", name: "@", fields: { content: "hello" } }] });
+    assert.ok(!result.isError, textOf(result));
+    const keys = mock.requests.filter(request => request.method === "POST").map(request => request.headers["idempotency-key"]);
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0], keys[1]);
+  });
+});
+
+describe("request hygiene", () => {
+  test("repeated filter values are sent once", async () => {
+    await call("dreamhost_list_dns_records", { domain: "example.com", types: ["A", "A", "TXT"], names: ["www", "www"] });
+    assert.deepEqual(mock.requests[0].query, { name: "www", type: "A,TXT" });
+  });
+
+  test("dot segments cannot redirect a request to another resource", async () => {
+    for (const name of [".", ".."]) {
+      const result = await call("dreamhost_get_server_metrics", { name });
+      assert.equal(result.isError, true);
+    }
+    assert.equal(mock.requests.length, 0);
+  });
+
+  test("an empty or malformed timeout setting falls back to the default", async () => {
+    for (const value of ["", "30s", "0"]) {
+      const odd = await connect({ DREAMHOST_API_KEY: "test-key", DREAMHOST_API_URL: mock.url, DREAMHOST_TIMEOUT_MS: value });
+      try {
+        const result = (await odd.callTool({ name: "dreamhost_get_api_identity", arguments: {} })) as CallResult;
+        assert.ok(!result.isError, `DREAMHOST_TIMEOUT_MS="${value}": ${textOf(result)}`);
+      } finally {
+        await odd.close();
+      }
+    }
+  });
+
+  test("an announcement schedule must carry a time zone", async () => {
+    const result = await call("dreamhost_post_announcement", { address: "news@example.com", message: "Hello", scheduled_at: "2026-12-01T10:00" });
+    assert.equal(result.isError, true);
+    assert.equal(mock.requests.length, 0);
+  });
+
+  test("long metric series are thinned in JSON, keeping first and last", async () => {
+    const cpu = Array.from({ length: 1000 }, (_, i) => ({ timestamp: new Date(Date.UTC(2026, 10, 1) + i * 60_000).toISOString(), usagePercent: i }));
+    mock.respond(() => ({ status: 200, body: { server: "vps12345", period: "14d", metrics: { cpu } } }));
+    const result = await call("dreamhost_get_server_metrics", { name: "vps12345", period: "14d", max_points: 50, response_format: "json" });
+    const data = result.structuredContent as { readingsAvailable: { cpu: number }; metrics: { cpu: Array<{ usagePercent: number }> } };
+    assert.equal(data.readingsAvailable.cpu, 1000);
+    assert.equal(data.metrics.cpu.length, 50);
+    assert.equal(data.metrics.cpu[0].usagePercent, 0);
+    assert.equal(data.metrics.cpu[49].usagePercent, 999);
   });
 });
 

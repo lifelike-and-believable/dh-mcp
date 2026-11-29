@@ -28,12 +28,15 @@ const logTime = (what: string, fallback: string) =>
     .describe(`${what} (RFC 3339 timestamp with a zone, e.g. '2026-01-15T00:00:00Z'). ${fallback} The from-to interval must not exceed 7 days, and logs are kept for at most 7 days.`);
 
 const logFrom = logTime("Inclusive start of the interval", "Defaults to 24 hours before 'to'.");
-const logTo = logTime("Inclusive end of the interval", "Defaults to now.");
+const logTo = logTime("Inclusive end of the interval", "Defaults to now, or to 7 days after 'from' if that is earlier.");
 
 /** The API requires both ends; fill in the last 24 hours when the caller leaves them out. */
 function logWindow(from: string | undefined, to: string | undefined): { from: string; to: string } {
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const end = to ?? (from ? new Date(Math.min(Date.parse(from) + DAY_MS, Date.now())).toISOString() : new Date().toISOString());
+  const now = Date.now();
+  if (from && !to && Date.parse(from) >= now) throw new Error(`'from' (${from}) is in the future; logs only cover the past 7 days.`);
+  // With only a start given, run up to now, held to the API's 7-day maximum span.
+  const end = to ?? new Date(from ? Math.min(Date.parse(from) + 7 * DAY_MS, now) : now).toISOString();
   const start = from ?? new Date(Date.parse(end) - DAY_MS).toISOString();
   return { from: start, to: end };
 }
@@ -331,9 +334,9 @@ Examples:
   defineTool(server, {
     name: "dreamhost_get_website_visitor_traffic",
     title: "Get website visitor traffic",
-    description: `Get total requests and unique visitors for a website over 1, 7 or 30 days: the period total, the percentage trend against the comparison period, and a time series for each.
+    description: `Get total requests and visitor counts for a website over 1, 7 or 30 days: the period total, the percentage trend against the comparison period, and a time series for each. The visitor total is the sum of each interval's unique visitors, so someone who returns in a later interval is counted again: it overstates the number of distinct people across the period.
 
-${TRAFFIC_NOTE} Requires the website-traffic:read permission.
+${TRAFFIC_NOTE}
 
 Use dreamhost_get_website_bot_traffic for bot requests, and the page, browser, device, location and IP tools for breakdowns.
 
@@ -349,7 +352,7 @@ Example: domain="example.com", period="7d"`,
       const data = await api<VisitorTraffic>("GET", path`/v1/websites/${site}/traffic/visitors`, { query: { period }, signal });
       const md = [
         seriesLine("Total requests", data.totalRequests),
-        seriesLine("Unique visitors", data.uniqueVisitors),
+        seriesLine("Visitors (sum of per-interval uniques, not de-duplicated across the period)", data.uniqueVisitors),
         "",
         markdownTable(seriesRows({ requests: data.totalRequests, visitors: data.uniqueVisitors }), ["time", "requests", "visitors"])
       ].join("\n");

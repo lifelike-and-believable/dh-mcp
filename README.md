@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant work with your DreamHost account through the official [DreamHost API v1](https://developers.dreamhost.com/): DNS records, websites, logs, traffic, performance scans, servers, server users and announcement lists.
 
-It covers all 35 operations in DreamHost's published API as of November 2026, with 36 tools.
+It covers all 36 operations in DreamHost's published API as of November 2026, one tool each.
 
 ## What it can and can't do
 
@@ -91,6 +91,7 @@ This server can change live DNS, restart servers and email your subscribers. A f
 - **Destructive tools are labelled.** Tools that delete, overwrite, interrupt a service or send email carry MCP's destructive hint, so clients that ask for confirmation will ask. Their descriptions say what is interrupted or sent.
 - **DNS changes need the exact existing record.** Update and delete identify a record by name, type and exact value, so a stale or guessed value changes nothing. Records DreamHost manages itself are protected by the API.
 - **No blind retries.** A failed write is retried only when DreamHost can de-duplicate it (via an idempotency key). Everything else fails once and says to check the current state first.
+- **Accepted means accepted.** Once DreamHost has accepted a restart, a DNS change or a scan, a later hiccup checking on it is reported as "accepted, status unknown, do not resend", never as a failure that invites a second attempt.
 - **The key stays out of sight.** It is sent only in the `Authorization` header to `api.dreamhost.com` and is stripped from any error text.
 
 ## Tools
@@ -131,7 +132,7 @@ Supported types for writing: A, AAAA, CNAME, ALIAS, TXT, NS, PTR, CAA, SRV, NAPT
 | `dreamhost_get_website_page_metrics` | Most-viewed pages |
 | `dreamhost_get_website_ip_statistics` | Busiest client IP addresses |
 
-Logs go back 7 days and return at most the 200 most recent matching entries; with no range given, the log tools use the last 24 hours. Logs and traffic are available for fully hosted sites, not sites on a VPS. Access logs and IP statistics contain visitor IP addresses.
+Logs go back 7 days and return at most the 200 most recent matching entries; with no range given, the log tools use the last 24 hours. Visitor totals are sums of per-interval unique counts, so they overstate distinct people over a longer period. Logs and traffic are available for fully hosted sites, not sites on a VPS. Access logs and IP statistics contain visitor IP addresses.
 
 ### Website performance (`website-performance:read`, `website-performance:write`)
 

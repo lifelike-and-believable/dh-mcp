@@ -100,11 +100,15 @@ Fails with 409 if the person is already subscribed, an invitation is already que
 
 Example: address="news@example.com", email="new-reader@example.net", name="Reader"`,
     operations: ["inviteAnnouncementListSubscriber"],
-    kind: "write",
+    // Sends an email to a third party that cannot be recalled.
+    kind: "destructive",
     input: z.strictObject({
       address: listAddress,
       email: subscriberEmail.describe("Email address of the person to invite, ASCII, at most 64 characters, e.g. 'new-reader@example.net'"),
-      name: z.string().max(64).optional().describe("Optional subscriber name, at most 64 UTF-8 bytes; no control characters or whitespace other than plain spaces"),
+      name: z
+        .string()
+        .refine(value => Buffer.byteLength(value, "utf8") <= 64, "name must be at most 64 UTF-8 bytes")
+        .optional().describe("Optional subscriber name, at most 64 UTF-8 bytes; no control characters or whitespace other than plain spaces"),
       notify_when_complete: z
         .boolean()
         .default(false)
@@ -156,13 +160,13 @@ Example: address="news@example.com", subject="Monthly news", message="Hello subs
       message: z.string().min(1).regex(/\S/, "message must not be empty or whitespace-only").describe("Announcement content. Whitespace and line breaks are preserved. With type 'html' it is sent as given, unsanitized."),
       subject: z
         .string()
-        .max(128)
+        .refine(value => Buffer.byteLength(value, "utf8") <= 128, "subject must be at most 128 UTF-8 bytes")
         .regex(/^[^\x00-\x1F\x7F]*$/, "subject must not contain control characters")
         .optional()
         .describe("Subject, at most 128 UTF-8 bytes, no control characters. Omit or leave empty to use the list's default subject."),
       type: z.enum(["text", "html"]).default("text").describe("Content type of the message"),
-      scheduled_at: z
-        .string()
+      scheduled_at: z.iso
+        .datetime({ offset: true })
         .optional()
         .describe("Earliest delivery time as an ISO 8601 date-time with a timezone offset or Z, e.g. '2026-11-15T10:30:00Z'. Omitted or in the past means as soon as possible."),
       charset: z.string().max(32).optional().describe("Character encoding of the message, e.g. 'UTF-8'. Defaults to the list's character set; no conversion is applied."),

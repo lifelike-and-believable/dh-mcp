@@ -6,7 +6,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { api, describeTask, path, waitForTask, type Task } from "../api.js";
+import { api, describeTask, isFinished, path, waitForTask, type Task } from "../api.js";
 import { listResult, pagingShape, responseFormat, slicePage, text, type Row } from "../format.js";
 import { defineTool } from "../registry.js";
 
@@ -125,7 +125,7 @@ interface DnsRecord {
 async function submit(method: "POST" | "PUT" | "DELETE", zone: string, body: unknown, wait: number, done: string, signal: AbortSignal) {
   const accepted = await api<Task>(method, path`/v1/dns/${zone}`, { body, idempotent: true, signal });
   const task = await waitForTask(accepted, wait, signal);
-  const outcome = task.status === "success" ? done : task.status === "scheduled" ? `${done.replace(/\.$/, "")} (accepted, not yet applied).` : "";
+  const outcome = task.status === "success" ? done : !isFinished(task) && !task.checkError ? `${done.replace(/\.$/, "")} (accepted, not yet applied).` : "";
   return text([outcome, describeTask(task)].filter(Boolean).join("\n"));
 }
 

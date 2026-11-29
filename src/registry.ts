@@ -8,8 +8,8 @@ import type { ToolResult } from "./format.js";
 
 /**
  * read        - changes nothing
- * write       - changes something, but nothing is lost (start a scan, invite a subscriber)
- * destructive - deletes or overwrites data, interrupts a service, or sends something that cannot be recalled
+ * write       - changes something, but nothing is lost and no one is disturbed (add a DNS record, start a scan)
+ * destructive - deletes or overwrites data, interrupts a service, or sends email, which cannot be recalled
  */
 export type ToolKind = "read" | "write" | "destructive";
 

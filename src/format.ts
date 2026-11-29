@@ -31,8 +31,19 @@ export function text(message: string): ToolResult {
   return { content: [{ type: "text", text: message }] };
 }
 
+/** Complete JSON results get more room than Markdown, but not unlimited: a huge result would swamp the caller. */
+export const JSON_CHARACTER_LIMIT = 100_000;
+
 export function json(data: Record<string, unknown>): ToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }], structuredContent: data };
+  let body = JSON.stringify(data, null, 2);
+  if (body.length > JSON_CHARACTER_LIMIT) body = JSON.stringify(data);
+  if (body.length > JSON_CHARACTER_LIMIT) {
+    return text(
+      `The complete JSON result is ${body.length} characters, too large to return in one piece. ` +
+        `Use response_format="markdown" for a summary, or narrow the request (a shorter period, filters, or a smaller limit).`
+    );
+  }
+  return { content: [{ type: "text", text: body }], structuredContent: data };
 }
 
 /** Render any value compactly for a table cell or a bullet. */

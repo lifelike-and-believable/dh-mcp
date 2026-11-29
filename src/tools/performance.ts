@@ -7,7 +7,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { api, path } from "../api.js";
+import { api, path, sleep } from "../api.js";
 import { detailResult, json, markdownTable, responseFormat, show, text, type Row, type ToolResult } from "../format.js";
 import { defineTool } from "../registry.js";
 
@@ -110,23 +110,6 @@ interface ScanAvailability {
 
 /** Scan statuses that mean "still working". The enum is extensible, so anything else is treated as finished. */
 const IN_PROGRESS = new Set(["pending", "running"]);
-
-const sleep = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 
 function getScanStatus(zone: string, batchId: string, signal?: AbortSignal): Promise<ScanStatus> {
   return api<ScanStatus>("GET", path`/v1/websites/${zone}/performance/scans/${batchId}`, { signal });
@@ -428,14 +411,23 @@ Example: domain="example.com", wait_seconds=60`,
     }),
     handler: async ({ domain: zone, wait_seconds }, signal) => {
       const accepted = await api<ScanAccepted>("POST", path`/v1/websites/${zone}/performance/scans`, { idempotent: true, signal });
-      const latest = await waitForScan(zone, accepted, wait_seconds, signal);
-      return text(
-        [
-          `Started performance scan ${accepted.batchId} for ${zone} (triggered ${accepted.triggeredAt}).`,
-          statusLine(latest),
-          statusAdvice(zone, latest)
-        ].join("\n")
-      );
+      const started = `Started performance scan ${accepted.batchId} for ${zone} (triggered ${accepted.triggeredAt}).`;
+      let latest: ScanAccepted | ScanStatus;
+      try {
+        latest = await waitForScan(zone, accepted, wait_seconds, signal);
+      } catch (error) {
+        // The scan is already running and has used quota; a failed status check must not read as a failed start.
+        if (signal.aborted) throw error;
+        const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
+        return text(
+          [
+            started,
+            `Its status could not be checked (${reason}). The scan is still going ahead: do NOT start another.`,
+            `Check it with dreamhost_get_website_performance_scan_status (domain="${zone}", batch_id="${accepted.batchId}").`
+          ].join("\n")
+        );
+      }
+      return text([started, statusLine(latest), statusAdvice(zone, latest)].join("\n"));
     }
   });
 
@@ -451,7 +443,7 @@ Use the batch_id returned by dreamhost_start_website_performance_scan. Example: 
     kind: "read",
     input: z.strictObject({
       domain,
-      batch_id: z.uuid().describe("Batch ID of the scan, as returned when it was started"),
+      batch_id: z.guid().describe("Batch ID of the scan, as returned when it was started"),
       response_format: responseFormat
     }),
     handler: async ({ domain: zone, batch_id, response_format }, signal): Promise<ToolResult> => {

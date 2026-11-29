@@ -41,7 +41,7 @@ Call this first when unsure what is possible, or after a permission error: every
     title: "Get task status",
     description: `Check an asynchronous operation started by a DNS change or a server operation (restart, power cycle, HTTP reload). Those tools return a task ID when the work had not finished by the time they returned.
 
-Status is 'scheduled' while in progress, 'success' when applied, and 'failure', 'died' or 'killed' when it did not complete. Set wait_seconds to keep checking until it finishes.`,
+Status is 'scheduled' while in progress, 'success' when applied, and 'failure', 'died', 'killed' or 'canceled' when it did not complete. Set wait_seconds to keep checking until it finishes.`,
     operations: ["getTask"],
     kind: "read",
     input: z.strictObject({

@@ -7,7 +7,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { api, describeTask, path, waitForTask, type Task } from "../api.js";
+import { api, describeTask, isFinished, path, waitForTask, type Task } from "../api.js";
 import { bullets, bytes, detailResult, json, listResult, pagingShape, responseFormat, text, type Format, type Row } from "../format.js";
 import { defineTool } from "../registry.js";
 
@@ -109,7 +109,7 @@ function userRow(user: ServerUser): Row {
 async function operate(pathname: string, wait: number, started: string, signal: AbortSignal) {
   const accepted = await api<Task>("POST", pathname, { idempotent: true, signal });
   const task = await waitForTask(accepted, wait, signal);
-  const outcome = task.status === "success" ? `${started} completed.` : task.status === "scheduled" ? `${started} accepted and in progress.` : "";
+  const outcome = task.status === "success" ? `${started} completed.` : !isFinished(task) && !task.checkError ? `${started} accepted and in progress.` : "";
   return text([outcome, describeTask(task)].filter(Boolean).join("\n"));
 }
 
@@ -237,7 +237,7 @@ Example: name="vps61862"`,
     title: "Get server usage metrics",
     description: `Get CPU, memory and disk usage readings for a server over a period: 'latest' (default, the most recent reading), '1d', '7d' or '14d'. Available metrics vary by server type (unsupported ones are omitted). On shared hosting the numbers describe your account's users on the shared server, not the whole machine. Requires the servers:read permission.
 
-Markdown output summarizes each metric (readings, time range, latest, min, max, average). JSON output returns every reading: cpu as usagePercent, memory and disk as usedBytes (null when unavailable).
+Markdown output summarizes each metric (readings, time range, latest, min, max, average). JSON output returns the readings themselves: cpu as usagePercent, memory and disk as usedBytes (null when unavailable). Long series are thinned to max_points evenly spaced readings per metric; the Markdown summary is always computed from all of them.
 
 Examples:
   - "Is vps61862 running hot?" -> name="vps61862", period="1d"
@@ -247,11 +247,23 @@ Examples:
     input: z.strictObject({
       name: serverName,
       period: z.enum(["latest", "1d", "7d", "14d"]).default("latest").describe("Time period to report"),
+      max_points: z.number().int().min(2).max(2000).default(200).describe("JSON mode only: the most readings to return per metric; longer series are thinned evenly"),
       response_format: responseFormat
     }),
-    handler: async ({ name, period, response_format }, signal) => {
+    handler: async ({ name, period, max_points, response_format }, signal) => {
       const data = await api<ServerMetrics>("GET", path`/v1/servers/${name}/metrics`, { query: { period }, signal });
-      if (response_format === "json") return json({ ...data });
+      if (response_format === "json") {
+        const thinned: Record<string, unknown[]> = {};
+        const readingsAvailable: Record<string, number> = {};
+        for (const [metric, series] of Object.entries(data.metrics) as Array<[string, unknown[] | undefined]>) {
+          if (!series) continue;
+          readingsAvailable[metric] = series.length;
+          // Keep the first and last reading and spread the rest evenly between them.
+          thinned[metric] =
+            series.length <= max_points ? series : Array.from({ length: max_points }, (_, i) => series[Math.round((i * (series.length - 1)) / (max_points - 1))]);
+        }
+        return json({ server: data.server, period: data.period, readingsAvailable, metrics: thinned });
+      }
       return text(`# Metrics for ${data.server} (${data.period})\n\n${metricsMarkdown(data)}`);
     }
   });
