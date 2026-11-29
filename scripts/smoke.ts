@@ -30,7 +30,12 @@ await client.connect(
       ...getDefaultEnvironment(),
       DREAMHOST_API_KEY: key,
       DREAMHOST_READ_ONLY: "1",
-      ...(process.env.DREAMHOST_API_URL ? { DREAMHOST_API_URL: process.env.DREAMHOST_API_URL } : {})
+      // The server gets a clean environment; hand on the settings that decide how it reaches the network.
+      ...Object.fromEntries(
+        ["DREAMHOST_API_URL", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS"]
+          .filter(name => process.env[name])
+          .map(name => [name, process.env[name] as string])
+      )
     }
   })
 );

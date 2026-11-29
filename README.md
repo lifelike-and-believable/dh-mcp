@@ -82,6 +82,8 @@ This talks to your real account, in read-only mode, and tries one listing for ea
 | `DREAMHOST_READ_ONLY` | no | Set to `1` to hide every tool that changes anything |
 | `DREAMHOST_TIMEOUT_MS` | no | Per-request timeout, default `30000` |
 
+Behind an HTTP proxy, Node does not pick up `HTTPS_PROXY` by itself: also set `NODE_USE_ENV_PROXY=1` (Node 22.21 or later) in the server's environment.
+
 ## Safety
 
 This server can change live DNS, restart servers and email your subscribers. A few things keep that in hand:
