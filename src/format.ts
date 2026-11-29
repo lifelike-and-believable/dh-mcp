@@ -67,15 +67,16 @@ export function bytes(value: number | null | undefined): string {
   return `${unit === 0 ? n : n.toFixed(1)} ${units[unit]}`;
 }
 
-function cell(value: unknown): string {
+function cell(value: unknown, maxLength: number): string {
   const flat = show(value).replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
-  return flat.length > 160 ? `${flat.slice(0, 157)}...` : flat;
+  return flat.length > maxLength ? `${flat.slice(0, maxLength - 3)}...` : flat;
 }
 
-export function markdownTable(rows: Row[], columns: string[]): string {
+/** Cells longer than maxCellLength are cut with "..."; raise it where the text is the point, as in log lines. */
+export function markdownTable(rows: Row[], columns: string[], maxCellLength = 160): string {
   const head = `| ${columns.join(" | ")} |`;
   const rule = `| ${columns.map(() => "---").join(" | ")} |`;
-  const body = rows.map(row => `| ${columns.map(column => cell(row[column])).join(" | ")} |`);
+  const body = rows.map(row => `| ${columns.map(column => cell(row[column], maxCellLength)).join(" | ")} |`);
   return [head, rule, ...body].join("\n");
 }
 
@@ -119,6 +120,8 @@ export interface ListOptions {
   emptyHint?: string;
   /** Extra lines placed under the Markdown heading, and merged into the JSON page as `note`. */
   note?: string;
+  /** Longest Markdown table cell before it is cut; default 160. */
+  maxCellLength?: number;
 }
 
 /**
@@ -145,7 +148,7 @@ export function listResult(pageRows: Row[], options: ListOptions): ToolResult {
     const columns = options.columns ?? Object.keys(rows[0] ?? {});
     const lines = [`# ${title}`, `Showing ${rows.length} of ${total}${offset ? ` (from offset ${offset})` : ""}.`];
     if (options.note) lines.push(options.note);
-    lines.push("", markdownTable(rows, columns));
+    lines.push("", markdownTable(rows, columns, options.maxCellLength));
     if (hasMore) lines.push("", `More results: call again with offset=${nextOffset}.`);
     return { page, body: lines.join("\n") };
   };

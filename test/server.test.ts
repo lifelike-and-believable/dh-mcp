@@ -209,6 +209,13 @@ describe("website logs", () => {
     assert.ok(Math.abs(Date.now() - Date.parse(mock.requests[0].query.to)) < 60_000);
   });
 
+  test("a long error message is shown whole, since its end names the file at fault", async () => {
+    const message = `PHP Fatal error: ${"x".repeat(400)} in /home/user/site/wp-content/plugins/broken.php on line 12`;
+    mock.respond(() => ({ status: 200, body: { data: [{ timestamp: "2026-11-20T10:15:00.000Z", severity: "error", message }] } }));
+    const result = await call("dreamhost_get_website_error_logs", { domain: "example.com" });
+    assert.ok(textOf(result).includes("broken.php on line 12"));
+  });
+
   test("an explicit range is sent as given", async () => {
     await call("dreamhost_get_website_access_logs", { domain: "example.com", from: "2026-11-20T00:00:00Z", to: "2026-11-21T00:00:00Z", status_code_categories: [400, 500] });
     assert.deepEqual(mock.requests[0].query, { from: "2026-11-20T00:00:00Z", to: "2026-11-21T00:00:00Z", statusCodeCategory: "400,500" });

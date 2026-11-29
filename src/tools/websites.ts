@@ -277,6 +277,7 @@ Example: find server errors in a window -> domain="example.com", from="2026-01-1
       return listResult(rows, {
         title: `Access log for ${site}, ${window.from} to ${window.to}`,
         columns: ["timestamp", "ip", "statusCode", "path", "referrer", "userAgent"],
+        maxCellLength: 300,
         total: data.length,
         offset,
         response_format,
@@ -322,6 +323,8 @@ Examples:
       return listResult(rows, {
         title: `Error log for ${site}, ${window.from} to ${window.to}`,
         columns: ["timestamp", "severity", "message"],
+        // The file and line that explain an error come at the end of the message.
+        maxCellLength: 1000,
         total: data.length,
         offset,
         response_format,
